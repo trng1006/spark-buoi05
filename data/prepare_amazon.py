@@ -30,6 +30,15 @@ def to_number(x):
     return float(m.group()) if m else None
 
 
+def clean_str(x):
+    if not isinstance(x, str):
+        return None
+    s = re.sub(r"[\r\n\t]+", " ", x).strip()
+    if not s or len(s) > 120 or "<" in s or "{" in s:
+        return None
+    return s
+
+
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     keep_missing = "--keep-missing" in sys.argv[3:]
@@ -57,11 +66,8 @@ def main():
             if cats and isinstance(cats[0], list):
                 cats = cats[0]
             cat = cats[1] if len(cats) > 1 else (cats[0] if cats else None)
-            if isinstance(cat, str):
-                cat = cat.strip() or None
-            else:
-                cat = None
-            brand = (d.get("brand") or "").strip() or None
+            cat = clean_str(cat)
+            brand = clean_str(d.get("brand"))
 
             if keep_missing:
                 # BT22: Giu lai cac ban ghi thieu price hoac salesRank (chi yeu cau co brand va categories)
