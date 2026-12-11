@@ -1,0 +1,7 @@
+results_cluster/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+data/*.json.gz
+data/*.csv
+rf_model/
