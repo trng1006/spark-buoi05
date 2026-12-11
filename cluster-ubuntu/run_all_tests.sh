@@ -40,12 +40,20 @@ bootstrap_cluster() {
 
 run_main_and_bt01_bt10() {
   bash /workspace/data/download_amazon.sh | tee "$RES/data_prep.txt"
+  {
+    echo ""
+    echo "$ ls -lh /opt/spark/data/amazon_metadata.csv (on master & workers)"
+    for h in spark-master spark-worker1 spark-worker2; do
+      echo "--- $h ---"
+      ssh -n "$h" ls -lh /opt/spark/data/amazon_metadata.csv 2>/dev/null || true
+    done
+  } >> "$RES/thuchanh_cluster_setup.txt"
 
   echo "=== [MAIN LAB] Building and executing Jupyter Notebook on Spark Cluster ==="
-  python3 /workspace/amazon_lab/make_notebook.py /workspace/amazon_lab/buoi05_mllib_cluster.ipynb
+  python3 /workspace/amazon_lab/make_notebook.py /tmp/buoi05_mllib_cluster.ipynb
   jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=600 \
     --output-dir "$RES" --output buoi05_mllib_cluster_executed.ipynb \
-    /workspace/amazon_lab/buoi05_mllib_cluster.ipynb
+    /tmp/buoi05_mllib_cluster.ipynb
 
   echo "=== [MAIN LAB & BT16] Running app.py (local[*]) for numTrees=50 and numTrees=100 ==="
   {

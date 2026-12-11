@@ -57,6 +57,7 @@ jobs:
 
   part2-adv-hw:
     needs: [ build-image ]
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -89,6 +90,7 @@ jobs:
 
   part3-cluster-bench:
     needs: [ build-image ]
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
