@@ -84,9 +84,20 @@ for drop_col in feat_names:
 
 write_txt("bt14_output.txt", "\n".join(bt14_lines))
 
-# ================= BT13 (CrossValidator 3-fold with maxMemoryInMB=1024, parallelism=1) =================
+# ================= BT13 (CrossValidator 3-fold; lay mau 25% tap train theo Muc D PDF khi maxBins lon) =================
+train_cv_raw = train_df.sample(withReplacement=False, fraction=0.25, seed=42)
+prep_cv = Pipeline(stages=[
+    StringIndexer(inputCol="categories", outputCol="label", handleInvalid="skip"),
+    StringIndexer(inputCol="brand", outputCol="brandIndex", handleInvalid="keep"),
+    VectorAssembler(inputCols=["price", "salesRank", "brandIndex"], outputCol="features"),
+]).fit(train_cv_raw)
+train_cv = prep_cv.transform(train_cv_raw).select("features", "label").cache()
+test_cv = prep_cv.transform(test_df).select("features", "label").cache()
+n_cv = train_cv.count()
+mb_cv = max(32, train_cv_raw.select("brand").distinct().count() + 1)
+
 rf_cv = RandomForestClassifier(
-    labelCol="label", featuresCol="features", maxBins=max_bins, maxMemoryInMB=1024, seed=42
+    labelCol="label", featuresCol="features", maxBins=mb_cv, maxMemoryInMB=1024, seed=42
 )
 grid = (
     ParamGridBuilder()
@@ -103,14 +114,15 @@ cv = CrossValidator(
     parallelism=1,
 )
 t0 = time.perf_counter()
-cv_model = cv.fit(train)
+cv_model = cv.fit(train_cv)
 cv_sec = time.perf_counter() - t0
 best_m = cv_model.bestModel
-best_acc_test = acc_eval.evaluate(best_m.transform(test))
-best_f1_test = f1_eval.evaluate(best_m.transform(test))
+best_acc_test = acc_eval.evaluate(best_m.transform(test_cv))
+best_f1_test = f1_eval.evaluate(best_m.transform(test_cv))
 
 bt13_lines = [
     "=== BT13: Tinh chinh sieu tham so RandomForest bang CrossValidator (numFolds=3) ===",
+    f"Tap train CV (lay mau 25% theo khuyen nghi Muc D PDF de tranh qua tai maxBins): {n_cv:,} dong | maxBins={mb_cv}",
     f"Tong so to hop luoi: {len(grid)} | Tong so lan huan luyen: {len(grid)*3 + 1} (3 folds x 4 + 1 refit)",
     f"Thoi gian chay CrossValidator: {cv_sec:.2f} giay",
     "",
