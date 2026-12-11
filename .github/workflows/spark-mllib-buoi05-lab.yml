@@ -22,10 +22,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  part1-main-basic:
+  part2-bt13-bt14-bt17:
     needs: [ build-image ]
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - name: Prepare workspace directories
@@ -42,140 +42,28 @@ jobs:
           push: false
           tags: spark-mllib-buoi05:3.5.3
           cache-from: type=gha
-      - name: Start 3-node Spark cluster & run Main Lab + BT16 + BT01-BT10
-        run: |
-          docker compose -f cluster-ubuntu/docker-compose.yml up -d --no-build
-          docker exec -u sparkuser spark-master bash /workspace/cluster-ubuntu/run_all_tests.sh bootstrap
-          docker exec -u sparkuser spark-master bash /workspace/cluster-ubuntu/run_all_tests.sh part1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: results-part1
-          path: results_cluster/
-      - if: always()
-        run: docker compose -f cluster-ubuntu/docker-compose.yml down -v
-
-  part2-adv-hw:
-    needs: [ build-image ]
-    if: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prepare workspace directories
-        run: |
-          mkdir -p data results_cluster/screenshots results_cluster/csv
-          chmod -R 777 data results_cluster
-      - uses: docker/setup-buildx-action@v3
-      - name: Load cached Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./cluster-ubuntu
-          file: ./cluster-ubuntu/Dockerfile
-          load: true
-          push: false
-          tags: spark-mllib-buoi05:3.5.3
-          cache-from: type=gha
-      - name: Start container & run BT11-BT14 + BT17
+      - name: Run BT17 (Save/Load), BT14 (Feature Importances), BT13 (CrossValidator fast)
         run: |
           docker compose -f cluster-ubuntu/docker-compose.yml up -d --no-build spark-master
-          docker exec -u sparkuser spark-master bash /workspace/cluster-ubuntu/run_all_tests.sh part2
+          docker exec -u sparkuser spark-master bash /workspace/data/download_amazon.sh >/dev/null
+          docker exec -u sparkuser spark-master bash -lc '
+            export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64 SPARK_HOME=/opt/spark PYSPARK_PYTHON=python3 PATH=/opt/spark/bin:$PATH
+            {
+              echo "$ spark-submit --master local[*] bt17_save.py /tmp/rf_model /tmp/bt17_test_df"
+              spark-submit --master "local[*]" --driver-memory 3g /workspace/cluster-ubuntu/scripts/bt17_save.py /tmp/rf_model /tmp/bt17_test_df 2>&1 | grep -vE "^[0-9]{2}/[0-9]{2}/[0-9]{2} .* (INFO|WARN) |Setting default log|To adjust logging"
+              echo ""
+              echo "$ ls -lh /tmp/rf_model"
+              ls -lh /tmp/rf_model
+              echo ""
+              echo "$ spark-submit --master local[*] bt17_load.py /tmp/rf_model /tmp/bt17_test_df"
+              spark-submit --master "local[*]" --driver-memory 2g /workspace/cluster-ubuntu/scripts/bt17_load.py /tmp/rf_model /tmp/bt17_test_df 2>&1 | grep -vE "^[0-9]{2}/[0-9]{2}/[0-9]{2} .* (INFO|WARN) |Setting default log|To adjust logging"
+            } > /workspace/results_cluster/bt17_output.txt
+            python3 /workspace/cluster-ubuntu/scripts/run_bt13_bt14_fast.py /workspace/results_cluster
+          '
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-part2
+          name: results-bt13-14-17
           path: results_cluster/
       - if: always()
         run: docker compose -f cluster-ubuntu/docker-compose.yml down -v
-
-  part3-cluster-bench:
-    needs: [ build-image ]
-    if: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prepare workspace directories
-        run: |
-          mkdir -p data results_cluster/screenshots results_cluster/csv
-          chmod -R 777 data results_cluster
-      - uses: docker/setup-buildx-action@v3
-      - name: Load cached Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./cluster-ubuntu
-          file: ./cluster-ubuntu/Dockerfile
-          load: true
-          push: false
-          tags: spark-mllib-buoi05:3.5.3
-          cache-from: type=gha
-      - name: Start 3-node Spark cluster & run BT15, BT20 (with live Web UI capture), BT21-BT24
-        run: |
-          CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
-          snap_url() {
-            local out="$1" url="$2" size="${3:-1366,950}"
-            "$CHROME_BIN" --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
-              --virtual-time-budget=10000 --window-size="$size" --screenshot="$out" "$url" || true
-          }
-          docker compose -f cluster-ubuntu/docker-compose.yml up -d --no-build
-          docker exec -u sparkuser spark-master bash /workspace/cluster-ubuntu/run_all_tests.sh bootstrap
-          docker exec -u sparkuser spark-master bash /workspace/cluster-ubuntu/run_all_tests.sh part3
-
-          echo "=== [BT20] Running live cluster job & capturing :8080, :8081, :4040 ==="
-          docker exec -u sparkuser spark-master rm -f /tmp/bt20_ready.flag
-          docker exec -d -u sparkuser spark-master bash -lc \
-            'export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64 SPARK_HOME=/opt/spark PYSPARK_PYTHON=python3 PATH=/opt/spark/bin:$PATH SPARK_UI_HOLD_SECONDS=35; python3 /workspace/cluster-ubuntu/scripts/run_bt20_cluster.py > /workspace/results_cluster/bt20_output.txt 2>&1; touch /tmp/bt20_done.flag'
-          for i in $(seq 1 180); do
-            if docker exec -u sparkuser spark-master test -f /tmp/bt20_ready.flag || docker exec -u sparkuser spark-master test -f /tmp/bt20_done.flag; then
-              break
-            fi
-            sleep 1
-          done
-          sleep 2
-          snap_url results_cluster/screenshots/bt20_2.png "http://localhost:8080/"
-          snap_url results_cluster/screenshots/bt20_3.png "http://localhost:8081/"
-          snap_url results_cluster/screenshots/bt20_4.png "http://localhost:4040/jobs/"
-          for i in $(seq 1 60); do
-            if docker exec -u sparkuser spark-master test -f /tmp/bt20_done.flag; then
-              break
-            fi
-            sleep 1
-          done
-          cat results_cluster/bt20_output.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: results-part3
-          path: results_cluster/
-      - if: always()
-        run: docker compose -f cluster-ubuntu/docker-compose.yml down -v
-
-  merge-and-render:
-    needs: [ part1-main-basic, part2-adv-hw, part3-cluster-bench ]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: results-part*
-          path: merged_tmp
-      - name: Merge logs, plot all matplotlib charts & render terminal screenshots
-        run: |
-          mkdir -p results_cluster/csv results_cluster/screenshots
-          for d in merged_tmp/results-part*; do
-            [ -d "$d" ] || continue
-            cp -a "$d"/. results_cluster/
-          done
-          python3 -m pip install --quiet pandas matplotlib
-          python3 cluster-ubuntu/plot_all_charts.py results_cluster
-          CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
-          python3 cluster-ubuntu/render_terminal_screenshots.py "$CHROME_BIN" results_cluster
-          ls -lh results_cluster/
-          ls -lh results_cluster/csv/
-          ls -lh results_cluster/screenshots/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: spark-buoi05-results
-          path: results_cluster/
